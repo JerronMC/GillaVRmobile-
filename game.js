@@ -316,8 +316,9 @@ window.recenter = () => { look(); const f = V(0,0,-1).applyQuaternion(raw); yawF
 addEventListener('pointerdown', () => recenter());
 // hand tracking with smart matching: each detection goes to the hand it was nearest to
 const video = document.getElementById('cam'); let worker, tracker, busy = false, lastRun = 0, status = '';
-function apply(list, now) {
-  const aspect = video.videoWidth/video.videoHeight;
+let sink = (list, now) => apply(list, now), remote = 0, seenAt = 0;
+function apply(list, now, aspect = video.videoWidth/video.videoHeight, facing = false) {
+  if (list.length) seenAt = now;
   const span = (a,b) => Math.hypot(a.x-b.x, (a.y-b.y)/aspect);
   const found = list.slice(0,2).map(lm => ({x:(lm[0].x+lm[9].x)/2, y:(lm[0].y+lm[9].y)/2,
     size: Math.max(span(lm[0],lm[9]), 1.4*span(lm[5],lm[17])),
@@ -330,17 +331,25 @@ function apply(list, now) {
     const h = hands[slots[k]], fresh = !h.seen;
     h.x = f.x; h.y = f.y; h.roll = f.roll; h.stamp = now;
     h.size = fresh ? f.size : h.size*.7 + f.size*.3;
-    const d = THREE.MathUtils.clamp(.1/h.size, .35, .9);
+    let d = THREE.MathUtils.clamp(.1/h.size, .35, .9); if (facing) d = 1.25 - d;
     h.goal.set((f.x-.5)*d*2.4, (.5-f.y)*d*3, -d*1.4);
     if (fresh) { h.local.copy(h.goal); h.prevRel.copy(h.goal); h.seen = true; }
   });
-  status = `Hands found: ${found.length}${worker ? '' : ' (slow mode)'}`;
+  status = `Hands found: ${found.length}${worker ? '' : ' (slow mode)'}`.replace(worker || tracker ? '' : ' (slow mode)', ' from hand phone');
+}
+function readLink(now) { // hand points arriving from the second phone
+  const raw = window.Native?.read(); if (!raw) return;
+  const m = JSON.parse(raw); remote = now;
+  apply(m.h.map(p => { const lm = []; [0,5,9,17].forEach((j,i) => lm[j] = {x: m.f ? 1-p[i*2] : p[i*2], y: p[i*2+1]}); return lm; }), now, m.a, m.f);
 }
 function track(now, dt) {
-  if (video.readyState >= 2 && !busy && now - lastRun >= 40) {
+  readLink(now);
+  const linked = remote && now - remote < 2000;
+  if (remote && !linked) status = 'Hand phone disconnected';
+  if (!linked && video.readyState >= 2 && !busy && now - lastRun >= 40) {
     lastRun = now;
     if (worker) { busy = true; createImageBitmap(video).then(bitmap => worker.postMessage({bitmap, time:now}, [bitmap])).catch(() => busy = false); }
-    else try { apply(tracker.detectForVideo(video, now).landmarks, now); } catch (e) { status = 'Tracking error: ' + e.message.slice(0,40); }
+    else try { sink(tracker.detectForVideo(video, now).landmarks, now); } catch (e) { status = 'Tracking error: ' + e.message.slice(0,40); }
   }
   for (const h of hands) {
     if (now - h.stamp > 700) h.seen = false; // ride out short dropouts
@@ -365,7 +374,7 @@ function startTracker() {
     w.onmessage = e => {
       if (e.data.ready) { settled = true; clearTimeout(timer); worker = w; done(); }
       else if (!settled) fallback();
-      else { busy = false; if (e.data.hands) apply(e.data.hands, performance.now()); else status = 'Tracking error: ' + e.data.error.slice(0,40); }
+      else { busy = false; if (e.data.hands) sink(e.data.hands, performance.now()); else status = 'Tracking error: ' + e.data.error.slice(0,40); }
     };
   });
 }
@@ -383,7 +392,11 @@ const lens = new THREE.ShaderMaterial({uniforms:{t:{value:rt.texture}, s:{value:
 const quad = new THREE.Mesh(new THREE.PlaneGeometry(2,2), lens); quad.frustumCulled = false;
 const flatCam = new THREE.Camera();
 window.lensNext = () => { const steps = [0,.03,.06,-.06,-.03]; save.lens = steps[(steps.indexOf(save.lens || 0)+1)%5]; lens.uniforms.s.value = save.lens; persist(); };
+const peek = new THREE.Mesh(new THREE.PlaneGeometry(.32,.24), new THREE.MeshBasicMaterial({map:new THREE.VideoTexture(video), depthTest:false}));
+peek.material.map.colorSpace = THREE.SRGBColorSpace; peek.position.set(0,-.24,-.8); peek.renderOrder = 8; peek.visible = false; cam.add(peek);
 function draw() {
+  const now = performance.now();
+  peek.visible = !remote && video.readyState >= 2 && now - seenAt > 4000;
   const W = Math.floor(innerWidth*renderer.getPixelRatio()), H = Math.floor(innerHeight*renderer.getPixelRatio());
   if (rt.width !== W || rt.height !== H) { rt.setSize(W,H); renderer.setSize(innerWidth, innerHeight); }
   eyes.forEach((e,i) => {
@@ -394,15 +407,16 @@ function draw() {
   renderer.setRenderTarget(null); renderer.render(quad, flatCam);
 }
 const progress = (p,t) => { document.getElementById('fill').style.width = p+'%'; document.getElementById('msg').textContent = t; };
-async function init() {
-  progress(20,'Opening camera');
-  video.srcObject = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}, width:{ideal:640}, height:{ideal:480}}});
+const $ = id => document.getElementById(id);
+async function openCamera(facing) {
+  video.srcObject = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing}, width:{ideal:640}, height:{ideal:480}}});
   await video.play();
-  progress(55,'Loading hand tracking');
-  await startTracker();
-  progress(100,'Put on the headset. Volume down recenters, volume up adjusts the lenses');
-  build('lobby');
-  setTimeout(() => { document.getElementById('load').remove(); recenter(); }, 3000);
+}
+const fail = e => { $('msg').textContent = 'Could not start: ' + e.message + '. Allow the camera, then reopen.'; };
+async function playVR() {
+  $('menu').style.display = $('hostp').style.display = 'none'; $('msg').textContent = 'Starting VR';
+  if (!remote) { await openCamera('environment'); await startTracker(); }
+  seenAt = performance.now(); build('lobby'); $('load').remove(); recenter();
   let prev = performance.now();
   renderer.setAnimationLoop(() => {
     const now = performance.now(), dt = THREE.MathUtils.clamp((now-prev)/1000, .001, .04); prev = now;
@@ -411,4 +425,30 @@ async function init() {
     draw();
   });
 }
-init().catch(e => progress(0, 'Could not start: ' + e.message + '. Allow the camera, then reopen.'));
+function hostLink() {
+  const code = window.Native?.host();
+  $('menu').style.display = 'none'; $('hostp').style.display = 'flex'; $('hostp').append($('play')); $('play').style.display = 'flex';
+  if (!code) { $('code').textContent = ''; $('link').textContent = 'Connect both phones to the same Wi-Fi or hotspot, then reopen the app'; return; }
+  $('code').textContent = code;
+  const wait = setInterval(() => {
+    if (!$('load')) return clearInterval(wait);
+    readLink(performance.now());
+    if (remote) $('link').textContent = 'Hand phone connected. Tap Play in VR';
+  }, 100);
+}
+async function sendHands(facing) {
+  const code = $('entry').value.trim(); if (!code) return;
+  $('joinp').style.display = 'none'; $('msg').textContent = 'Starting camera';
+  await openCamera(facing ? 'user' : 'environment'); video.classList.add('show'); await startTracker();
+  sink = list => {
+    Native.send(code, JSON.stringify({a: video.videoWidth/video.videoHeight, f: facing, h: list.slice(0,2).map(lm => [0,5,9,17].flatMap(j => [+lm[j].x.toFixed(3), +lm[j].y.toFixed(3)]))}));
+    $('msg').textContent = Native.acked() ? `Connected. Hands seen: ${list.length}` : 'Waiting for the VR phone. Check the code and Wi-Fi';
+  };
+  setInterval(() => track(performance.now(), .04), 40);
+}
+$('play').onclick = () => playVR().catch(fail);
+$('host').onclick = hostLink;
+$('join').onclick = () => { $('menu').style.display = 'none'; $('joinp').style.display = 'flex'; };
+$('table').onclick = () => sendHands(true).catch(fail);
+$('chest').onclick = () => sendHands(false).catch(fail);
+$('bar').style.display = 'none'; $('msg').textContent = 'Made for two phones or one'; $('menu').style.display = 'flex';
