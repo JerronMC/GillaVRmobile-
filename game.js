@@ -4,11 +4,11 @@ import {MAPS, MODES, SKINS, save, persist, sfx} from './world.js';
 const V = (x=0,y=0,z=0) => new THREE.Vector3(x,y,z);
 const TEAMS = {Red:0xe5484d, Blue:0x3b82f6, Green:0x46a758, Yellow:0xf5c518};
 const renderer = new THREE.WebGLRenderer({antialias:true});
-renderer.setSize(innerWidth, innerHeight); renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
+renderer.setSize(innerWidth, innerHeight); renderer.setPixelRatio(Math.min(devicePixelRatio,1.25));
 document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x8fc7d8); scene.fog = new THREE.Fog(0x8fc7d8,12,40);
 scene.add(new THREE.HemisphereLight(0xffffff,0x35503a,2.2));
-const cam = new THREE.PerspectiveCamera(80,1,.03,60); scene.add(cam);
+const cam = new THREE.PerspectiveCamera(92,1,.03,60); scene.add(cam);
 const eyes = [-.032,.032].map(x => { const c = cam.clone(false); c.position.x = x; cam.add(c); return c; });
 let world, solids = [], balls = [], bots = [], monster, buttons = [], movers = [], bananas = [], got = 0, beat = 0, map, state = 'lobby', team = 'Red', time = 0;
 const head = V(0,1,0), vel = V();
@@ -26,6 +26,19 @@ function mesh(geo, color, pos, parent=world) {
   if (geo.type === 'BoxGeometry' && p.width+p.depth > 1) { m.material.map = grain.clone(); m.material.map.repeat.setScalar(Math.max(1, Math.max(p.width,p.depth)/2)); }
   return m;
 }
+const vmat = new THREE.MeshLambertMaterial({vertexColors:true});
+function bake(group, material=vmat) { // merge a model's parts into one draw call
+  const pos=[], nor=[], col=[];
+  for (const m of group.children.filter(m => m.isMesh)) {
+    m.updateMatrix(); const g = m.geometry.toNonIndexed().applyMatrix4(m.matrix), c = m.material.color;
+    pos.push(...g.attributes.position.array); nor.push(...g.attributes.normal.array);
+    for (let i=0;i<g.attributes.position.count;i++) col.push(c.r,c.g,c.b);
+    group.remove(m); g.dispose(); m.geometry.dispose(); m.material.dispose();
+  }
+  const geo = new THREE.BufferGeometry();
+  [['position',pos],['normal',nor],['color',col]].forEach(([n,a]) => geo.setAttribute(n, new THREE.Float32BufferAttribute(a,3)));
+  group.add(new THREE.Mesh(geo, material)); return group;
+}
 function box(x,y,z,w,h,d,color) {
   mesh(new THREE.BoxGeometry(w,h,d), color, V(x,y,z));
   solids.push(new THREE.Box3(V(x-w/2,y-h/2,z-d/2), V(x+w/2,y+h/2,z+d/2)));
@@ -39,7 +52,7 @@ function hand(color, band=0x2b2b2b) { // rounded gorilla hand
   capsule(.025,.05,color,V(.09,0,-.015),g).rotation.z = -.9;
   capsule(.045,.08,color,V(0,0,.11),g).rotation.x = Math.PI/2;
   mesh(new THREE.TorusGeometry(.052,.014,6,14), band, V(0,0,.1), g);
-  return g;
+  return bake(g);
 }
 function gorilla(color, p) {
   const g = new THREE.Group(); g.position.copy(p); world.add(g);
@@ -48,6 +61,7 @@ function gorilla(color, p) {
   ball(.19,color,V(0,.86,0),g);
   ball(.11,0x9c9c9c,V(0,.82,.13),g).scale.set(1.2,.9,.7);
   for (const s of [-1,1]) { ball(.035,0x111111,V(s*.07,.91,.16),g); ball(.06,color,V(s*.19,.91,0),g); capsule(.07,.35,color,V(s*.37,.36,.04),g).rotation.z = s*.45; }
+  bake(g);
   g.arms = [-1,1].map(s => { const h = hand(color); h.position.set(s*.47,.1,.1); h.scale.setScalar(1.3); g.add(h); return h; });
   const sh = mesh(new THREE.CircleGeometry(.4,16), 0x000000, V(0,.012,0), g); sh.rotation.x = -Math.PI/2; sh.material.transparent = true; sh.material.opacity = .25;
   return g;
@@ -63,6 +77,7 @@ for (let i=0;i<30;i++) {
   const m = new THREE.Mesh(new THREE.SphereGeometry(1+Math.random(),8,6), new THREE.MeshBasicMaterial({color:0xffffff, fog:false}));
   const a = (i/3|0)*.65; m.position.set(Math.sin(a)*30+i%3*1.5, 13+i%2*.5, Math.cos(a)*30); m.scale.y = .4; clouds.add(m);
 }
+bake(clouds, new THREE.MeshBasicMaterial({vertexColors:true, fog:false}));
 const bits = [];
 function burst(p, color, n=14) {
   for (let i=0;i<n;i++) { const m = mesh(new THREE.BoxGeometry(.03,.03,.03), color, p, scene); m.v = V(Math.random()-.5, Math.random(), Math.random()-.5).multiplyScalar(2.5); m.life = .6; bits.push(m); }
@@ -90,9 +105,9 @@ function label(text, pos) {
   m.set(text); return m;
 }
 function button(x,z,color,text,act) {
-  box(x,.1,z,.36,.2,.3,0x555b66); box(x,.26,z,.24,.12,.2,color);
+  box(x,.2,z,.36,.4,.3,0x555b66); box(x,.46,z,.26,.12,.22,color);
   const b = {box:solids[solids.length-1], act};
-  b.label = label(text, V(x,.55,z-.1)); buttons.push(b); return b;
+  b.label = label(text, V(x,.7,z-.1)); buttons.push(b); return b;
 }
 const spot = () => { const p = V(Math.random()*16-8, .4, Math.random()*16-8); collide(p,.25); return p; };
 function banana() {
@@ -123,7 +138,9 @@ function build(mode) {
   scene.background.set(map.sky); scene.fog.color.set(map.sky);
   box(0,-.5,0,R*2+2,1,R*2+2,map.ground);
   for (const s of [-1,1]) { box(s*(R+.5),2,0,1,4,R*2,map.wall); box(0,2,s*(R+.5),R*2,4,1,map.wall); }
-  for (let i=0;i<20;i++) mesh(new THREE.ConeGeometry(2,5+i%4*1.5,6), map.wall, V(Math.sin(i*.314)*(R+5),2,Math.cos(i*.314)*(R+5)));
+  const hills = new THREE.Group(); world.add(hills);
+  for (let i=0;i<20;i++) mesh(new THREE.ConeGeometry(2,5+i%4*1.5,6), map.wall, V(Math.sin(i*.314)*(R+5),2,Math.cos(i*.314)*(R+5)), hills);
+  bake(hills);
   if (mode === 'lobby') {
     lobbyButtons();
     Object.values(TEAMS).forEach((c,i) => gorilla(c, V(-2.2+i*1.45,0,-3)));
@@ -144,13 +161,13 @@ function build(mode) {
   }
   paintHands();
 }
-const hands = [0,1].map(() => ({rel:V(), local:V(), goal:V(), stamp:0, prevRel:V(), pos:V(), n:V(), anchor:null, held:null, seen:false, wait:0, mesh:null}));
+const hands = [0,1].map(() => ({rel:V(), local:V(), goal:V(), stamp:0, x:0, y:0, size:0, roll:0, speed:V(), prevRel:V(), pos:V(), n:V(), anchor:null, held:null, seen:false, wait:0, mesh:null}));
 
 // push a sphere out of every solid; returns contact normal or null
 function collide(p, r) {
   let n = null;
   for (const b of solids) {
-    const c = b.clampPoint(p, V()), d = p.distanceTo(c);
+    const c = b.clampPoint(p, TMP), d = p.distanceTo(c);
     if (d >= r) continue;
     if (d > 1e-5) { n = p.clone().sub(c).divideScalar(d); p.copy(c).addScaledVector(n,r); }
     else {
@@ -165,25 +182,26 @@ function collide(p, r) {
   }
   return n;
 }
+const TMP = V(); let grounded = false;
 function move(dt) {
   const corr = V(); let count = 0, jumped = false;
   for (const h of hands) {
     h.wait -= dt;
     if (!h.seen) { h.anchor = null; h.mesh.visible = false; continue; }
     const target = head.clone().add(h.rel), speed = h.local.clone().sub(h.prevRel).divideScalar(dt).applyQuaternion(cam.quaternion);
-    h.prevRel.copy(h.local);
-    if (h.anchor && target.clone().sub(h.anchor).dot(h.n) > .05) h.anchor = null;
+    h.prevRel.copy(h.local); h.speed = speed;
+    if (h.anchor && target.clone().sub(h.anchor).dot(h.n) > .03) h.anchor = null;
     if (!h.anchor) {
       const from = h.mesh.visible ? h.pos.clone() : target.clone(); let n = null, p;
       for (let i=1;i<=6;i++) { p = from.clone().lerp(target, i/6); if ((n = collide(p,.075))) break; }
       h.pos.copy(p);
       if (n && h.wait < 0) {
-        const btn = buttons.find(b => b.box === n.box);
-        if (btn && speed.y < -.6) { h.wait = .8; sfx('button'); if (btn.act()) return; }
-        else if (n.y > .7 && speed.y < -1.6) { burst(p, 0xffffff, 8); vel.y = 4.2; h.wait = .5; jumped = true; sfx('jump'); }
-        else { h.anchor = p.clone(); h.n.copy(n); h.box = n.box; }
+        if (n.y > .7 && speed.y < -2.6) { burst(p, 0xffffff, 8); vel.y = 4.2; h.wait = .5; jumped = true; sfx('jump'); }
+        else if (n.y <= .7 || p.y > head.y-.5) { h.anchor = p.clone(); h.n.copy(n); h.box = n.box; } // walls and ledges grab
       }
     }
+    const btn = buttons.find(b => h.pos.distanceTo(b.box.getCenter(TMP)) < .23);
+    if (btn && h.wait < 0 && speed.y < -.25) { h.wait = .9; h.anchor = null; sfx('button'); burst(h.pos, 0xffffff, 10); if (btn.act()) return; }
     if (h.anchor) { h.pos.copy(h.anchor); corr.add(h.anchor).sub(target); count++; }
     // grab and throw
     if (!h.held && h.wait < 0) h.held = balls.find(b => b.position.distanceTo(h.pos) < .2) || null;
@@ -191,13 +209,21 @@ function move(dt) {
       h.held.position.copy(h.pos).y += .1; h.held.v.copy(speed);
       if (speed.length() > 1.8) { h.held.v.multiplyScalar(2); h.held = null; h.wait = .6; }
     }
-    h.mesh.position.copy(h.pos); h.mesh.quaternion.copy(cam.quaternion); h.mesh.visible = true;
+    h.mesh.position.copy(h.pos); h.mesh.quaternion.copy(cam.quaternion); h.mesh.rotateY(-h.roll*.8); h.mesh.rotateX(.4); h.mesh.visible = true;
+  }
+  if (!count) { // swing your arms down to run, both hard to hop
+    for (const h of hands) if (h.seen && -h.speed.y > .45) {
+      const f = V(0,0,-1).applyQuaternion(cam.quaternion).setY(0).normalize();
+      vel.addScaledVector(f, Math.min(-h.speed.y, 2.5)*dt*14);
+    }
+    const flat = Math.hypot(vel.x, vel.z); if (flat > 3.4) { vel.x *= 3.4/flat; vel.z *= 3.4/flat; }
+    if (grounded && hands.every(h => h.seen && h.speed.y < -1.4)) { vel.y = 4.2; sfx('jump'); }
   }
   if (count && !jumped) { corr.divideScalar(count).clampLength(0,.18); head.add(corr); vel.copy(corr).divideScalar(dt).clampLength(0,4.5); }
   else { vel.y -= 7*dt; head.addScaledVector(vel,dt); }
   collide(head,.2);
-  const feet = head.clone(); feet.y -= .5; const before = feet.clone(), n = collide(feet,.18);
-  if (n) { head.add(feet.sub(before)); if (n.y > .7 && vel.y < 0) { vel.y = 0; const grip = state === 'game' && map.ice ? .99 : .85; vel.x *= grip; vel.z *= grip; } }
+  const feet = head.clone(); feet.y -= .5; const before = feet.clone(), n = collide(feet,.18); grounded = !!n && n.y > .7;
+  if (n) { head.add(feet.sub(before)); if (n.y > .7 && vel.y < 0) { vel.y = 0; const grip = state === 'game' && map.ice ? .995 : .93; vel.x *= grip; vel.z *= grip; } }
 }
 function startGame() {
   team = Object.keys(TEAMS)[Math.random()*4|0];
@@ -288,29 +314,84 @@ function look() {
 }
 window.recenter = () => { look(); const f = V(0,0,-1).applyQuaternion(raw); yawFix.setFromAxisAngle(V(0,1,0), -Math.atan2(-f.x,-f.z)); };
 addEventListener('pointerdown', () => recenter());
-// hand tracking
-const video = document.getElementById('cam'); let tracker, lastRun = 0, status = '';
+// hand tracking with smart matching: each detection goes to the hand it was nearest to
+const video = document.getElementById('cam'); let worker, tracker, busy = false, lastRun = 0, status = '';
+function apply(list, now) {
+  const aspect = video.videoWidth/video.videoHeight;
+  const span = (a,b) => Math.hypot(a.x-b.x, (a.y-b.y)/aspect);
+  const found = list.slice(0,2).map(lm => ({x:(lm[0].x+lm[9].x)/2, y:(lm[0].y+lm[9].y)/2,
+    size: Math.max(span(lm[0],lm[9]), 1.4*span(lm[5],lm[17])),
+    roll: Math.atan2(lm[9].x-lm[0].x, (lm[0].y-lm[9].y)/aspect)}));
+  const cost = (f,i) => now - hands[i].stamp < 1000 ? Math.hypot(f.x-hands[i].x, f.y-hands[i].y) : Math.abs(f.x - (i ? .75 : .25));
+  let slots = [];
+  if (found.length === 2) slots = cost(found[0],0)+cost(found[1],1) <= cost(found[0],1)+cost(found[1],0) ? [0,1] : [1,0];
+  else if (found.length) slots = [cost(found[0],0) <= cost(found[0],1) ? 0 : 1];
+  found.forEach((f,k) => {
+    const h = hands[slots[k]], fresh = !h.seen;
+    h.x = f.x; h.y = f.y; h.roll = f.roll; h.stamp = now;
+    h.size = fresh ? f.size : h.size*.7 + f.size*.3;
+    const d = THREE.MathUtils.clamp(.1/h.size, .35, .9);
+    h.goal.set((f.x-.5)*d*2.4, (.5-f.y)*d*3, -d*1.4);
+    if (fresh) { h.local.copy(h.goal); h.prevRel.copy(h.goal); h.seen = true; }
+  });
+  status = `Hands found: ${found.length}${worker ? '' : ' (slow mode)'}`;
+}
 function track(now, dt) {
-  if (video.readyState >= 2 && now - lastRun >= 50) {
+  if (video.readyState >= 2 && !busy && now - lastRun >= 40) {
     lastRun = now;
-    try {
-      const found = tracker.detectForVideo(video, now).landmarks.slice().sort((a,b) => a[9].x - b[9].x);
-      const aspect = video.videoWidth/video.videoHeight;
-      found.forEach((lm,k) => {
-        const h = hands[found.length > 1 ? k : lm[9].x < .5 ? 0 : 1];
-        const d = THREE.MathUtils.clamp(.09/Math.hypot(lm[9].x-lm[0].x, (lm[9].y-lm[0].y)/aspect), .35, 1);
-        h.goal.set((lm[9].x-.5)*d*2.2, (.5-lm[9].y)*d*2.2, -d*1.3);
-        if (!h.seen) { h.local.copy(h.goal); h.prevRel.copy(h.goal); h.seen = true; }
-        h.stamp = now;
-      });
-      status = found.length ? `Hands found: ${found.length}` : 'No hands found';
-    } catch (e) { status = 'Tracking error: ' + e.message.slice(0,40); }
+    if (worker) { busy = true; createImageBitmap(video).then(bitmap => worker.postMessage({bitmap, time:now}, [bitmap])).catch(() => busy = false); }
+    else try { apply(tracker.detectForVideo(video, now).landmarks, now); } catch (e) { status = 'Tracking error: ' + e.message.slice(0,40); }
   }
   for (const h of hands) {
-    if (now - h.stamp > 300) h.seen = false;
-    h.local.lerp(h.goal, 1-Math.exp(-dt*25));
+    if (now - h.stamp > 700) h.seen = false; // ride out short dropouts
+    const gap = h.local.distanceTo(h.goal); // steady when still, quick when moving
+    h.local.lerp(h.goal, 1-Math.exp(-dt*(8 + Math.min(30, gap*150))));
     h.rel.copy(h.local).applyQuaternion(cam.quaternion).y -= .2;
   }
+}
+function startTracker() {
+  return new Promise((done, fail) => {
+    const w = new Worker('./worker.js'); let settled = false;
+    const fallback = async () => {
+      if (settled) return; settled = true; clearTimeout(timer); w.terminate();
+      try {
+        tracker = await HandLandmarker.createFromOptions(await FilesetResolver.forVisionTasks('./wasm'),
+          {baseOptions:{modelAssetPath:'./hand.task', delegate:'CPU'}, runningMode:'VIDEO', numHands:2});
+        done();
+      } catch (e) { fail(e); }
+    };
+    const timer = setTimeout(fallback, 20000);
+    w.onerror = fallback;
+    w.onmessage = e => {
+      if (e.data.ready) { settled = true; clearTimeout(timer); worker = w; done(); }
+      else if (!settled) fallback();
+      else { busy = false; if (e.data.hands) apply(e.data.hands, performance.now()); else status = 'Tracking error: ' + e.data.error.slice(0,40); }
+    };
+  });
+}
+// lens view: draw both eyes off screen, then bend them to cancel the headset lens distortion
+const rt = new THREE.WebGLRenderTarget(1,1); rt.texture.colorSpace = THREE.SRGBColorSpace;
+const lens = new THREE.ShaderMaterial({uniforms:{t:{value:rt.texture}, s:{value:save.lens || 0}},
+  vertexShader:'varying vec2 u; void main(){u=uv; gl_Position=vec4(position.xy,0.,1.);}',
+  fragmentShader:`uniform sampler2D t; uniform float s; varying vec2 u;
+  void main(){ float e=step(.5,u.x); vec2 p=vec2(u.x*2.-e,u.y)-vec2(.5+(e<.5?s:-s),.5);
+    float r=dot(p,p)*4.; vec2 q=.5+p*(1.+.18*r+.08*r*r)*.88;
+    if(any(lessThan(q,vec2(0.)))||any(greaterThan(q,vec2(1.)))) gl_FragColor=vec4(0.,0.,0.,1.);
+    else gl_FragColor=texture2D(t,vec2((q.x+e)*.5,q.y));
+    #include <colorspace_fragment>
+  }`});
+const quad = new THREE.Mesh(new THREE.PlaneGeometry(2,2), lens); quad.frustumCulled = false;
+const flatCam = new THREE.Camera();
+window.lensNext = () => { const steps = [0,.03,.06,-.06,-.03]; save.lens = steps[(steps.indexOf(save.lens || 0)+1)%5]; lens.uniforms.s.value = save.lens; persist(); };
+function draw() {
+  const W = Math.floor(innerWidth*renderer.getPixelRatio()), H = Math.floor(innerHeight*renderer.getPixelRatio());
+  if (rt.width !== W || rt.height !== H) { rt.setSize(W,H); renderer.setSize(innerWidth, innerHeight); }
+  eyes.forEach((e,i) => {
+    e.fov = cam.fov; e.aspect = W/2/H; e.updateProjectionMatrix();
+    rt.viewport.set(i*W/2,0,W/2,H); rt.scissor.set(i*W/2,0,W/2,H); rt.scissorTest = true;
+    renderer.setRenderTarget(rt); renderer.render(scene,e);
+  });
+  renderer.setRenderTarget(null); renderer.render(quad, flatCam);
 }
 const progress = (p,t) => { document.getElementById('fill').style.width = p+'%'; document.getElementById('msg').textContent = t; };
 async function init() {
@@ -318,10 +399,8 @@ async function init() {
   video.srcObject = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}, width:{ideal:640}, height:{ideal:480}}});
   await video.play();
   progress(55,'Loading hand tracking');
-  tracker = await HandLandmarker.createFromOptions(await FilesetResolver.forVisionTasks('./wasm'),
-    {baseOptions:{modelAssetPath:'./hand.task', delegate:'CPU'}, runningMode:'VIDEO', numHands:2,
-     minHandDetectionConfidence:.3, minHandPresenceConfidence:.3, minTrackingConfidence:.3});
-  progress(100,'Put on the headset. Volume down recenters the view');
+  await startTracker();
+  progress(100,'Put on the headset. Volume down recenters, volume up adjusts the lenses');
   build('lobby');
   setTimeout(() => { document.getElementById('load').remove(); recenter(); }, 3000);
   let prev = performance.now();
@@ -329,9 +408,7 @@ async function init() {
     const now = performance.now(), dt = THREE.MathUtils.clamp((now-prev)/1000, .001, .04); prev = now;
     look(); track(now,dt); move(dt); if (state === 'game') play(dt); effects(dt); drawHud();
     cam.position.copy(head);
-    const w = innerWidth/2, h = innerHeight;
-    renderer.setScissorTest(true);
-    eyes.forEach((e,i) => { e.aspect = w/h; e.updateProjectionMatrix(); renderer.setViewport(i*w,0,w,h); renderer.setScissor(i*w,0,w,h); renderer.render(scene,e); });
+    draw();
   });
 }
 init().catch(e => progress(0, 'Could not start: ' + e.message + '. Allow the camera, then reopen.'));

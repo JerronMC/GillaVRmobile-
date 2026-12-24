@@ -15,6 +15,10 @@ public class MainActivity extends Activity implements SensorEventListener {
     @Override protected void onResume() { super.onResume(); if (sensor != null) sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME); }
     @Override protected void onPause() { super.onPause(); sm.unregisterListener(this); }
     @Override public boolean onKeyDown(int code, KeyEvent e) {
+        if (code == KeyEvent.KEYCODE_VOLUME_UP) {
+            web.evaluateJavascript("window.lensNext && lensNext()", null);
+            return true;
+        }
         if (code != KeyEvent.KEYCODE_VOLUME_DOWN) return super.onKeyDown(code, e);
         web.evaluateJavascript("window.recenter && recenter()", null);
         return true;
