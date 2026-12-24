@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#14342b;font:16px sans-serif;color:#f4f7ee}
+canvas{display:block}video{display:none}
+#load{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#14342b;gap:10px}
+h1{margin:0;font-size:40px;font-weight:900}
+#bar{width:260px;height:10px;background:#0a1f19;border-radius:5px}#fill{width:5%;height:100%;background:#ffb23e;border-radius:5px}
+</style>
+<div id="load">
+<svg width="90" height="90" viewBox="0 0 100 100" fill="#ffb23e"><path d="M28 48h44v24q0 12-12 12H40q-12 0-12-12zM28 28q5-8 10 0v24H28zM40 20q5-8 10 0v32H40zM52 20q5-8 10 0v32H52zM64 28q4-7 8 0v24h-8zM28 58l-14-8q-2-10 7-7l10 8z"/></svg>
+<h1>GillaVRmobile</h1><div>Made by Jerron</div><div id="bar"><div id="fill"></div></div><div id="msg">Starting</div>
+</div>
+<video id="cam" autoplay playsinline muted></video>
+<script type="module" src="game.js"></script>
