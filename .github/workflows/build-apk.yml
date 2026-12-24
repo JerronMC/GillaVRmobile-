@@ -16,11 +16,11 @@ jobs:
           mkdir -p $M/java/com/jerron/gillavr $M/res/drawable $A/wasm
           cp settings.gradle gradle.properties out/; cp build.gradle out/app/
           cp AndroidManifest.xml $M/; cp MainActivity.java $M/java/com/jerron/gillavr/
-          cp icon.xml $M/res/drawable/; cp index.html game.js world.js $A/
+          cp icon.xml $M/res/drawable/; cp index.html game.js world.js worker.js $A/
           npm pack three@0.160.0 @mediapipe/tasks-vision@0.10.14
           mkdir t m; tar xzf three-*.tgz -C t; tar xzf mediapipe-*.tgz -C m
           cp t/package/build/three.module.js $A/
-          cp m/package/vision_bundle.mjs $A/; cp m/package/wasm/* $A/wasm/
+          cp m/package/vision_bundle.mjs m/package/vision_bundle.cjs $A/; cp m/package/wasm/* $A/wasm/
           curl -fL -o $A/hand.task https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
       - run: cd out && gradle assembleDebug
       - run: cp out/app/build/outputs/apk/debug/app-debug.apk GillaVRmobile.apk
